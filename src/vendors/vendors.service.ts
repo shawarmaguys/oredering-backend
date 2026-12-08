@@ -388,6 +388,164 @@ export class VendorsService {
     });
   }
 
+  async copyToLocation(
+    vendorId: string,
+    sourceLocationId: string,
+    targetLocationId: string,
+  ) {
+    if (sourceLocationId === targetLocationId) {
+      throw new BadRequestException(
+        'Source and target locations must be different.',
+      );
+    }
+
+    this.logger.log(
+      `[VendorsService] Copying vendor ${vendorId} from location ${sourceLocationId} to ${targetLocationId}`,
+    );
+
+    const [vendor, sourceLocation, targetLocation] = await Promise.all([
+      this.prisma.vendor.findUnique({ where: { id: vendorId } }),
+      this.prisma.location.findUnique({ where: { id: sourceLocationId } }),
+      this.prisma.location.findUnique({ where: { id: targetLocationId } }),
+    ]);
+
+    if (!vendor) {
+      throw new NotFoundException(`Vendor with ID "${vendorId}" not found`);
+    }
+    if (!sourceLocation) {
+      throw new NotFoundException(
+        `Source location with ID "${sourceLocationId}" not found`,
+      );
+    }
+    if (!targetLocation) {
+      throw new NotFoundException(
+        `Target location with ID "${targetLocationId}" not found`,
+      );
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const [
+          sourceLv,
+          existingTargetLv,
+          sourceLocationItems,
+          existingTargetItems,
+        ] = await Promise.all([
+          tx.locationVendor.findUnique({
+            where: {
+              locationId_vendorId: { locationId: sourceLocationId, vendorId },
+            },
+          }),
+          tx.locationVendor.findUnique({
+            where: {
+              locationId_vendorId: { locationId: targetLocationId, vendorId },
+            },
+          }),
+          tx.locationItem.findMany({
+            where: {
+              locationId: sourceLocationId,
+              item: { vendorId, isActive: true },
+            },
+          }),
+          tx.locationItem.findMany({
+            where: {
+              locationId: targetLocationId,
+              item: { vendorId },
+            },
+          }),
+        ]);
+
+        if (!sourceLv) {
+          throw new NotFoundException(
+            `Vendor "${vendor.displayName}" is not assigned to source location "${sourceLocation.name}"`,
+          );
+        }
+
+        await tx.locationVendor.upsert({
+          where: {
+            locationId_vendorId: { locationId: targetLocationId, vendorId },
+          },
+          create: {
+            locationId: targetLocationId,
+            vendorId,
+          },
+          update: {},
+        });
+
+        const existingTargetMap = new Map(
+          existingTargetItems.map((li) => [li.itemId, li]),
+        );
+        const sourceItemIds = new Set(sourceLocationItems.map((li) => li.itemId));
+
+        const toCreate = sourceLocationItems.filter(
+          (li) => !existingTargetMap.has(li.itemId),
+        );
+        const toUpdate = sourceLocationItems.filter((li) =>
+          existingTargetMap.has(li.itemId),
+        );
+        const toDeactivateIds = existingTargetItems
+          .filter((li) => !sourceItemIds.has(li.itemId) && li.isActive)
+          .map((li) => li.itemId);
+
+        if (toCreate.length > 0) {
+          await tx.locationItem.createMany({
+            data: toCreate.map((li) => ({
+              locationId: targetLocationId,
+              itemId: li.itemId,
+              parLevel: li.parLevel,
+              displayOrder: li.displayOrder,
+              isActive: li.isActive,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        if (toUpdate.length > 0) {
+          await Promise.all(
+            toUpdate.map((li) =>
+              tx.locationItem.update({
+                where: {
+                  locationId_itemId: {
+                    locationId: targetLocationId,
+                    itemId: li.itemId,
+                  },
+                },
+                data: {
+                  parLevel: li.parLevel,
+                  displayOrder: li.displayOrder,
+                  isActive: li.isActive,
+                },
+              }),
+            ),
+          );
+        }
+
+        if (toDeactivateIds.length > 0) {
+          await tx.locationItem.updateMany({
+            where: {
+              locationId: targetLocationId,
+              itemId: { in: toDeactivateIds },
+            },
+            data: { isActive: false },
+          });
+        }
+
+        this.logger.log(
+          `[VendorsService] Copied vendor ${vendorId} to location ${targetLocationId} (replaced=${Boolean(existingTargetLv)}, items=${sourceLocationItems.length})`,
+        );
+
+        return {
+          vendorId,
+          sourceLocationId,
+          targetLocationId,
+          replaced: Boolean(existingTargetLv),
+          copiedItemsCount: sourceLocationItems.length,
+        };
+      },
+      { timeout: 20000 },
+    );
+  }
+
   async createDepartment(dto: { code: string; fullName: string; slackChannel?: string }) {
     return this.prisma.department.create({
       data: {

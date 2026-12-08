@@ -14,6 +14,7 @@ import {
 import { VendorsService } from './vendors.service';
 import { CreateVendorDto } from './dto/create-vendor.dto';
 import { UpdateVendorDto, VendorLocationEmailsDto } from './dto/update-vendor.dto';
+import { CopyVendorDto } from './dto/copy-vendor.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -58,6 +59,20 @@ export class VendorsController {
   @Get(':id/locations')
   async getLocationAssignments(@Param('id') id: string) {
     return this.vendorsService.getLocationAssignments(id);
+  }
+
+  @Post(':id/copy')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_MANAGER)
+  @HttpCode(HttpStatus.OK)
+  async copyToLocation(
+    @Param('id') id: string,
+    @Body() copyVendorDto: CopyVendorDto,
+  ) {
+    return this.vendorsService.copyToLocation(
+      id,
+      copyVendorDto.sourceLocationId,
+      copyVendorDto.targetLocationId,
+    );
   }
 
   @Post(':id/locations/:locationId')
