@@ -492,7 +492,7 @@ export class VendorsService {
             data: toCreate.map((li) => ({
               locationId: targetLocationId,
               itemId: li.itemId,
-              parLevel: li.parLevel,
+              parLevel: 0,
               displayOrder: li.displayOrder,
               isActive: li.isActive,
             })),
@@ -511,7 +511,6 @@ export class VendorsService {
                   },
                 },
                 data: {
-                  parLevel: li.parLevel,
                   displayOrder: li.displayOrder,
                   isActive: li.isActive,
                 },
