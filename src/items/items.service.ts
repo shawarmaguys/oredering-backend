@@ -238,7 +238,6 @@ export class ItemsService {
     }
 
     const where: any = {
-      isActive: true,
       vendor: {
         isActive: true,
         locationVendors: {
@@ -248,12 +247,9 @@ export class ItemsService {
         },
       },
       locationItems: {
-        none: {
-          locationId: locationId,
-          isActive: true,
-        },
         some: {
-          isActive: true,
+          locationId: locationId,
+          isActive: false,
         },
       },
     };
@@ -269,7 +265,10 @@ export class ItemsService {
         backupVendors: {
           include: { vendor: { select: { id: true, displayName: true } } }
         },
-        locationItems: { select: { locationId: true, parLevel: true } },
+        locationItems: {
+          where: { locationId },
+          select: { locationId: true, parLevel: true },
+        },
         _count: {
           select: {
             locationItems: { where: { isActive: true } },
@@ -372,21 +371,24 @@ export class ItemsService {
     const location = await this.prisma.location.findUnique({ where: { id: locationId } });
     if (!location) throw new NotFoundException(`Location with ID ${locationId} not found`);
 
-    const updateData: any = {};
-    if (isActive !== undefined) {
-      updateData.isActive = isActive;
-    } else {
-      updateData.isActive = true;
-    }
+    const targetIsActive = isActive !== undefined ? isActive : true;
+    const updateData: any = { isActive: targetIsActive };
     if (parLevel !== undefined && parLevel !== null) {
       updateData.parLevel = parLevel;
+    }
+
+    if (targetIsActive && !item.isActive) {
+      await this.prisma.item.update({
+        where: { id: itemId },
+        data: { isActive: true },
+      });
     }
 
     const result = await this.prisma.locationItem.upsert({
       where: {
         locationId_itemId: { locationId, itemId },
       },
-      create: { locationId, itemId, parLevel: parLevel ?? 0, isActive: isActive ?? true },
+      create: { locationId, itemId, parLevel: parLevel ?? 0, isActive: targetIsActive },
       update: updateData,
     });
     this.logger.log(`[ItemsService] Item ${itemId} successfully assigned to location ${locationId}`);
